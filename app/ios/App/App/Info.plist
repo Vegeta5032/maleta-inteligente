@@ -70,5 +70,7 @@
 	<string>Conectar la mochila por Wi-Fi para consultar el peso y controlar su movimiento.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict><key>NSAllowsLocalNetworking</key><true/><key>NSAllowsArbitraryLoads</key><true/></dict>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Conectar con tu mochila para controlar su movimiento y consultar el peso por Bluetooth.</string>
 </dict>
 </plist>

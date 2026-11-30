@@ -1,4 +1,6 @@
-# Validación — Mochila — 26 de noviembre de 2026
+# Validación histórica — Mochila Wi-Fi — 26 de noviembre de 2026
+
+Para la actualización Bluetooth 2.1.0 consulta **VALIDACION_BLUETOOTH.md**. Este documento conserva los resultados de la versión anterior.
 
 ## Android entregado
 
@@ -10,7 +12,7 @@ APK final: **Mochila-Android.apk**, versión **2.0.0**, código de versión **2*
 - HTML, CSS y JavaScript del APK coinciden byte a byte con app/dist.
 - HTTP local habilitado para la red de la mochila. Permisos: INTERNET y un permiso interno del receptor AndroidX.
 - Compilación real con JDK21, Gradle8.14.3 y SDK36; herramientas oficiales dentro de work/android-tooling, sin instalación global.
-- La APK se instaló por ADB en un Samsung SM-S928B y se verificó el paquete versión 2.0.0. Las pruebas automatizadas de interfaz se hicieron en navegador con API simulada. La lectura de peso física no funciona todavía.
+- No se instaló ni se probó en un teléfono físico o emulador. La comprobación visual y funcional se hizo en navegador con API simulada.
 
 ## Interfaz
 
@@ -39,11 +41,9 @@ La calibración no prueba el montaje mecánico ni detecta todos los fallos del p
 
 ## Archivos históricos y reproducción
 
-Los registros USB locales y respaldos de placas no se publican. Las instrucciones del código están en LEEME.md y SENSOR_PESO.md.
+CARGA_PLACA_NUEVA.txt conserva la carga verificada del25Nov sin peso y está marcado como histórico. El nuevo código y sus instrucciones están en LEEME.md y SENSOR_PESO.md.
 
 Desde app: npm ci, npm test y npm run sync. Para la prueba de navegador: npm run preview y, desde otra terminal, npm run test:ui (Playwright Chromium instalado). Arduino CLI: arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C6 firmware/MandoESP32, desde la raíz del proyecto. Android Studio puede generar APK desde app/android tras sincronizar; se incluye el proyecto iOS, sin IPA firmado ni compilación Xcode.
 
 
 Corrección de giro del26Nov: INVERT_LEFT=false e INVERT_RIGHT=false. La inversión se aplica en la ESP32 a todas las órdenes del motor izquierdo, tanto individualmente como junto al derecho. El APK no necesita reinstalarse.
-
-Preparación para GitHub (30 de noviembre de 2026): 10 pruebas Node aprobadas nuevamente. El último diagnóstico físico del HX711 fue disconnected y rawCounts=null. El giro físico tras el último cambio sigue pendiente de confirmación.

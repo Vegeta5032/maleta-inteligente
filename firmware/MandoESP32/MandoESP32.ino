@@ -4,12 +4,15 @@
    Do not connect motor power to the ESP32. See TU_HARDWARE.md.
 */
 #include <Arduino.h>
+#define MOCHILA_USE_WIFI 0 // 0: Bluetooth BLE (iPhone/Android). 1: legacy Wi-Fi web.
+#if MOCHILA_USE_WIFI
 #include <WiFi.h>
 #include <WebServer.h>
+#include "web_assets.h"
+#endif
 #include <esp_system.h>
 #include "DriveState.h"
 #include "WeightSensor.h"
-#include "web_assets.h"
 
 #if !defined(ARDUINO_XIAO_ESP32C6)
 #error "Selecciona XIAO_ESP32C6. Esta version usa el cableado confirmado por el usuario."
@@ -23,9 +26,11 @@ constexpr int PIN_HX711_SCK = D5; // GPIO23, HX711 PD_SCK
 // Change only after a physical test if a motor's forward direction is reversed.
 constexpr bool INVERT_LEFT = false;
 constexpr bool INVERT_RIGHT = false;
+#if MOCHILA_USE_WIFI
 constexpr char WIFI_SSID[] = "Mando-ESP32";
 constexpr char WIFI_PASSWORD[] = "MotorESP32!"; // Change before using outside a bench.
 WebServer server(80);
+#endif
 DriveState drive;
 WeightSensor weight;
 SemaphoreHandle_t motorMutex;
@@ -57,11 +62,13 @@ void watchdogTask(void *) {
   }
 }
 
+#if MOCHILA_USE_WIFI
 void json(int code, const String &body) {
   server.sendHeader("Cache-Control", "no-store");
   // Browser UI is same-origin. Native app uses CapacitorHttp; no wildcard CORS.
   server.send(code, "application/json", body);
 }
+#endif
 
 String weightJson() {
   const uint32_t now = millis();
@@ -83,6 +90,9 @@ String weightJson() {
   return body + "}";
 }
 
+#if !MOCHILA_USE_WIFI
+#include "BleControl.h"
+#else
 bool weightOperationAllowed() {
   xSemaphoreTake(motorMutex, portMAX_DELAY);
   drive.tick(millis()); applyOutput();
@@ -112,6 +122,7 @@ void serveAsset(const char *mime, const uint8_t *bytes, size_t count) {
   server.sendHeader("X-Content-Type-Options", "nosniff");
   server.send_P(200, mime, reinterpret_cast<const char *>(bytes), count);
 }
+#endif
 
 void setup() {
   Serial.begin(115200);
@@ -131,6 +142,7 @@ void setup() {
   pinMode(WIFI_ENABLE, OUTPUT); digitalWrite(WIFI_ENABLE, LOW);
   pinMode(WIFI_ANT_CONFIG, OUTPUT); digitalWrite(WIFI_ANT_CONFIG, LOW);
 #endif
+#if MOCHILA_USE_WIFI
   WiFi.mode(WIFI_AP);
   WiFi.softAPConfig(IPAddress(192,168,4,1), IPAddress(192,168,4,1), IPAddress(255,255,255,0));
   if (!WiFi.softAP(WIFI_SSID, WIFI_PASSWORD, 1, false, 1)) {
@@ -227,12 +239,20 @@ void setup() {
   server.onNotFound([] { json(404, "{\"error\":\"Ruta no disponible\"}"); });
   server.begin();
   Serial.print("Mando listo: red Mando-ESP32, http://"); Serial.println(WiFi.softAPIP());
+#else
+  if (!BleControl::begin()) { outputsReady = false; Serial.println("ERROR Bluetooth. Motores detenidos."); return; }
+  Serial.println("Mochila lista por Bluetooth BLE. Abre la app y pulsa Conectar.");
+#endif
   Serial.println("Dos motores detenidos. ENA/ENB con puente, potencia fija. Envia ? para estado.");
 }
 
 void loop() {
   weight.poll(millis());
+#if MOCHILA_USE_WIFI
   if (outputsReady && motorMutex) server.handleClient();
+#else
+  if (outputsReady && motorMutex) BleControl::poll();
+#endif
   // Read-only USB diagnostic. No motor command is accepted over Serial.
   if (Serial.available() && Serial.read() == '?') {
     int leftDirection = 0, rightDirection = 0;
@@ -247,8 +267,12 @@ void loop() {
 #else
     Serial.print("ESP32_DEV");
 #endif
-    Serial.print(" ssid=Mando-ESP32 ip="); Serial.print(WiFi.softAPIP());
-    Serial.printf(" protocol=2 ready=%d left=%d right=%d pwm=0 invertLeft=%d invertRight=%d clients=%u\n", outputsReady, leftDirection, rightDirection, INVERT_LEFT, INVERT_RIGHT, WiFi.softAPgetStationNum());
+#if MOCHILA_USE_WIFI
+    Serial.print(" transport=wifi ip="); Serial.print(WiFi.softAPIP());
+#else
+    Serial.printf(" transport=ble name=Mochila bleReady=%d bleConnected=%d", BleControl::ready, BleControl::connected.load());
+#endif
+    Serial.printf(" protocol=2 ready=%d left=%d right=%d pwm=0 invertLeft=%d invertRight=%d\n", outputsReady, leftDirection, rightDirection, INVERT_LEFT, INVERT_RIGHT);
     Serial.print("HX711 "); Serial.println(weightJson());
     Serial.printf("HX711 pins DT=D4/GPIO22 level=%d SCK=D5/GPIO23 level=%d\n", digitalRead(PIN_HX711_DT), digitalRead(PIN_HX711_SCK));
   }

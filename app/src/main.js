@@ -2,11 +2,21 @@ import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { MotorController } from './controller.mjs';
 import { WeightMonitor, weightView } from './weight.mjs';
+import { BleClient } from '@capacitor-community/bluetooth-le';
+import { BleTransport } from './ble-transport.mjs';
 const $ = id => document.getElementById(id);
 let demo = false, pointer = null, nativeActive = true, currentDirection = 0;
 let sample = null, calibrationBusy = false, calibrationTared = false, expectedTare = null, tareDeadline = 0;
 let demoWeight = 6.40, demoTareRevision = 1, demoTareUntil = 0;
 const embedded = !Capacitor.isNativePlatform() && !['localhost', '127.0.0.1', ''].includes(location.hostname);
+const useBluetooth = Capacitor.isNativePlatform();
+const ble = new BleTransport(BleClient, () => {
+  pointer = null; controller.connected = false;
+  controller.stop('Bluetooth desconectado. Vuelve a pulsar Conectar.');
+});
+$('connection-settings').hidden = useBluetooth;
+function networkHelp() { return useBluetooth ? 'Activa Bluetooth y elige Mochila al conectar.' : 'Únete a la red Wi-Fi Mando-ESP32 (firmware Wi-Fi).'; }
+$('network-help').textContent = networkHelp();
 $('address').value = embedded ? location.host : (localStorage.getItem('esp-address') || '192.168.4.1');
 $('address').disabled = embedded;
 function baseURL() {
@@ -32,6 +42,7 @@ async function request(path, data) {
     }
     return {ok: true};
   }
+  if (useBluetooth) return ble.request(path, data);
   const url = baseURL() + path;
   const body = data === undefined ? undefined : new URLSearchParams(Object.entries(data).map(([k,v]) => [k, String(v)])).toString();
   const headers = {'Content-Type':'application/x-www-form-urlencoded'};
@@ -122,9 +133,15 @@ const controller = new MotorController(request, state => {
 });
 $('connect').onclick = async () => {
   $('connect').disabled = true;
-  try { baseURL(); localStorage.setItem('esp-address', $('address').value.trim()); await controller.connect(); }
-  catch (e) { $('message').textContent = e.message; }
-  finally { $('connect').disabled = controller.connected; }
+  $('demo').disabled = true;
+  try {
+    if (!demo && useBluetooth) { $('message').textContent = 'Buscando tu mochila por Bluetooth…'; await ble.connect(); }
+    else if (!demo) { baseURL(); localStorage.setItem('esp-address', $('address').value.trim()); }
+    await controller.connect();
+    if (!controller.connected && !demo && useBluetooth) await ble.disconnect();
+  }
+  catch (e) { $('message').textContent = e.message || 'No se pudo conectar. Revisa Bluetooth y el permiso de la app.'; }
+  finally { $('connect').disabled = controller.connected; $('demo').disabled = false; }
 };
 for (const button of document.querySelectorAll('[data-target]')) button.onclick = () => controller.setTarget(button.dataset.target);
 for (const [id, direction] of [['forward',1], ['reverse',-1]]) {
@@ -152,11 +169,12 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { releaseAll
 if (Capacitor.isNativePlatform()) App.addListener('appStateChange', state => { nativeActive = state.isActive; if (!state.isActive) releaseAll(); syncWeight(); });
 $('demo').onclick = async () => {
   if (controller.connected || controller.direction) await controller.stop();
+  if (useBluetooth) await ble.disconnect();
   weight.stop(); demo = !demo; controller.connected = false; sample = null;
   expectedTare = null; calibrationTared = false; demoWeight = 6.40; demoTareUntil = 0;
   $('demo-banner').hidden = !demo;
   $('demo').textContent = demo ? 'Salir de demo' : 'Explorar demo';
-  $('network-help').textContent = demo ? 'Simulación. No se envían órdenes a la mochila.' : 'Únete a la red Wi-Fi Mando-ESP32.';
+  $('network-help').textContent = demo ? 'Simulación. No se envían órdenes a la mochila.' : networkHelp();
   if (demo) await controller.connect(); else controller.emit('Lista para conectar con tu mochila.');
 };
 $('calibrate-open').onclick = () => {

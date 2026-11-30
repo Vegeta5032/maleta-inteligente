@@ -1,36 +1,20 @@
-# Mochila
+# Mochila 2.1.0 — Bluetooth BLE
 
-App para controlar una mochila móvil y consultar su peso total. Diseño claro y minimalista, con acentos rojos y fondo blanco, inspirado en la preferencia del usuario por los colores de IBERO. Es un proyecto personal, sin afiliación institucional ni logotipos oficiales.
+App para mover una mochila con dos motores y consultar su peso. Proyecto académico de 13351S-O26 Proyecto de Ingeniería I, IBERO Puebla. Diseño blanco y rojo, minimalista, sin logotipos oficiales. El estado comprobado y los pendientes están en VALIDACION.md y ENTREGA_IBERO.md.
 
-La aplicación conserva los controles de avance, reversa, selección Ambos/Izquierdo/Derecho y parada. El motor se activa sólo mientras se mantiene pulsado el control. ENA y ENB siguen con puentes: potencia fija, sin regulador de velocidad.
+## Teléfono
 
-## Android
+**iPhone:** el proyecto nativo está listo en código y sincronizado, pendiente de compilar y firmar. Sigue INSTALAR_IPHONE.md. Esta Mac no tiene Xcode completo; para instalar en tu propio iPhone necesitas Xcode 26 o posterior y tu Apple Account. No se entrega un IPA firmado.
 
-Se entrega Mochila-Android.apk por separado como versión de prueba instalable. Copia o descarga el archivo en tu Android, ábrelo y autoriza la instalación desde esa aplicación si Android lo solicita. No hace falta Play Store. El estado real de compilación y firma está en VALIDACION.md.
+**Android:** se entrega una APK de prueba 2.1.0 con firma de depuración y Android mínimo 7/API24 con WebView actualizado. Usa la APK Bluetooth de la versión correspondiente en Releases. La APK 2.0.0 anterior era Wi-Fi. Consulta INSTALAR_ANDROID.txt.
 
-La app no se conecta automáticamente al Wi-Fi de la mochila. En los ajustes de Android selecciona **Mando-ESP32**, clave de pruebas **MotorESP32!**, y acepta permanecer conectado aunque no tenga Internet. Abre **Mochila** y pulsa Conectar. El nombre interno de la red se conserva para los equipos ya configurados.
+Activa Bluetooth, abre Mochila, pulsa Conectar, concede el permiso y elige **Mochila**. Se conecta dentro de la app; no usa un puerto serie Bluetooth clásico y no necesitas cambiar de red Wi-Fi. ENA y ENB tienen puentes: potencia fija, sin control de velocidad. El motor sólo se activa mientras mantienes pulsado. Puedes seleccionar Ambos, Izquierdo o Derecho.
 
-También se puede usar la interfaz desde Safari o Chrome en **http://192.168.4.1**, conectado a esa red. Después de actualizar la placa, recarga la página para obtener la interfaz nueva. No abras app/src/index.html para controlar hardware.
+## ESP32 y motores
 
-## Peso total: cuatro celdas y un HX711
+Abre `firmware/MandoESP32/MandoESP32.ino` en Arduino IDE, conserva todos los .h de su carpeta y selecciona **Seeed Studio XIAO ESP32-C6**. Se comprobó con Arduino-ESP32 3.3.7. BLE usa la biblioteca incluida en el núcleo de Espressif. Por defecto `MOCHILA_USE_WIFI` vale `0`.
 
-El usuario confirmó cuatro celdas de tres cables como las del video y un amplificador HX711. Se combinan en un puente para producir una lectura del conjunto; no se obtiene el peso de cada celda por separado. El [artículo del autor del video](https://circuitjournal.com/50kg-load-cells-with-HX711) contiene el diagrama de cuatro celdas.
-
-Lee **SENSOR_PESO.md** antes de conectar. La propuesta usa D4/GPIO22 para DT y D5/GPIO23 para SCK, con lógica de 3.3 V. No altera los pines de los motores. Identifica las funciones de los cables de las celdas mediante medición; no se garantizan por su color.
-
-El peso no aparece como cero si el sensor está ausente, sin calibrar o con datos vencidos. Primero vacía la mochila y utiliza Poner a cero. Después coloca una masa de referencia conocida, espera estabilidad, introduce sus kilogramos y guarda la calibración. El factor y el cero se conservan en la placa, incluso tras desconectarla. No se hace cero automáticamente al encender con una mochila cargada.
-
-Para una lectura útil, la carga debe transmitirse mecánicamente a las cuatro celdas sin caminos que la desvíen. Las vibraciones del movimiento afectan la medición. La capacidad nominal de las celdas no equivale a la capacidad estructural de la mochila, sus soportes o el conjunto.
-
-**El firmware con peso y la corrección del giro izquierdo ya se cargó en la XIAO sana. El último diagnóstico del HX711 no recibió lecturas válidas: falta resolverlo antes de calibrar. El sentido físico de los motores está pendiente de confirmación.** El firmware anterior de dos motores no incluye la API de peso: se requiere actualizar la XIAO para esta función. No se enviaron órdenes de movimiento durante este trabajo.
-
-## Arduino / ESP32
-
-Proyecto: firmware/MandoESP32/MandoESP32.ino, placa **Seeed Studio XIAO ESP32-C6**. Conserva todos los archivos .h en su carpeta; la guía del sensor indica si necesita alguna biblioteca externa. La interfaz se integra en web_assets.h, sin carga de sistema de archivos.
-
-Cableado de motores confirmado previamente:
-
-| Canal | Driver | XIAO |
+| Motor | Driver | XIAO |
 | --- | --- | --- |
 | Izquierdo | IN1 | D3 / GPIO21 |
 | Izquierdo | IN2 | D2 / GPIO2 |
@@ -38,28 +22,30 @@ Cableado de motores confirmado previamente:
 | Derecho | IN4 | D10 / GPIO18 |
 | Ambos | ENA y ENB | Puentes instalados |
 
-GND de la XIAO, HX711 y driver debe ser común. La corriente de los motores y su batería no pasa por los pines de la XIAO ni por las pistas de una protoboard. La placa anterior se calentó fuertemente y dejó de detectarse; su causa no fue determinada. Revisa la alimentación y conexiones antes de incorporar sensores o reconectar el driver a la placa sana. Consulta TU_HARDWARE.md para el registro eléctrico anterior.
+Se conserva la última configuración `INVERT_LEFT=false`, `INVERT_RIGHT=false`; el giro físico todavía debe confirmarse con las ruedas levantadas. El GND del driver, de la XIAO, del HX711 y el negativo de la batería deben ser comunes. La potencia de los motores no pasa por la XIAO ni por la protoboard. El borne 5V del driver se dejó sin conexión. TU_HARDWARE.md contiene el registro de alimentación anterior; no sustituye revisar los límites eléctricos del módulo real. La primera XIAO se sobrecalentó y quedó fuera de servicio.
 
-La parada con ENA/ENB puenteados pone ambas entradas de cada canal en LOW: frenado eléctrico, sin cortar físicamente la alimentación. El watchdog conserva la revocación de sesión a los 700 ms sin órdenes válidas. No se reanuda movimiento automáticamente. La adquisición de peso y la calibración no deben bloquearlo.
+Soltar, perder BLE o pasar a segundo plano ordena detenerse. Un watchdog independiente corta las órdenes tras 700 ms sin heartbeat válido. La desconexión invalida la sesión y las órdenes en cola; no hay reconexión ni movimiento automático. Con ENA/ENB puenteados, poner IN1/IN2 e IN3/IN4 en LOW es frenado eléctrico, no desconexión física de la batería.
 
-## Código, demo y compilación
+## Peso
 
-En app, con Node.js 22+ y npm:
+Se combinan cuatro celdas de tres cables y un HX711 en un único puente para medir el peso total. DT va a D4/GPIO22 y SCK a D5/GPIO23; alimentación/lógica compatibles con 3.3V y GND común. No se garantizan los colores de los cables: lee SENSOR_PESO.md y usa mediciones para identificar las funciones. El montaje debe transmitir la carga a las celdas sin otros apoyos que la desvíen.
+
+El último diagnóstico físico no recibió muestras válidas del HX711. No se ha resuelto ni calibrado. La app muestra una raya si no hay lectura, los datos están vencidos o falta calibración; nunca inventa un cero. Cuando funcione, vacía la mochila, pulsa Poner en cero, añade una masa conocida, espera estabilidad y guarda su valor en kg. Cero y factor se conservan en la XIAO. No hace cero automáticamente al encender con carga. Calibrar no certifica la capacidad de la estructura.
+
+## Desarrollo
+
+Desde `app`, con Node.js 22 o posterior y npm:
 
 ```sh
 npm ci
 npm test
 npm run sync
-npm run preview
 ```
 
-Para generar Android desde Android Studio, abre app/android después del sync y usa Build APK(s). Se requiere el SDK/JDK indicado por Capacitor. Para iPhone, el proyecto app/ios requiere una Mac con Xcode completo y firma Apple; no se entrega IPA firmado. Los [requisitos oficiales de Capacitor](https://capacitorjs.com/docs/getting-started/environment-setup) describen el entorno.
+Abre `app/android` en Android Studio para generar Android, o `app/ios/App/App.xcodeproj` en Xcode para iPhone. El sync incluye el plugin BLE y los permisos de cada plataforma. La prueba Bluetooth de iPhone requiere un dispositivo real, no el simulador.
 
-Demo.html es una demostración autónoma, con datos simulados identificados como demo. No usa sensores ni envía órdenes al motor. La vista previa local se abre en http://127.0.0.1:4173 tras npm run preview.
+`npm run preview` abre una vista local en http://127.0.0.1:4173; `npm run test:ui` valida la interfaz Wi-Fi/demo y `node tests/ble-browser.mjs` simula el puente nativo iOS en navegador. No son ensayos de radio. Demo.html es autónomo, muestra datos simulados y no mueve motores. `npm run build` genera app/dist y los recursos web_assets.h: no edites ese archivo manualmente.
 
-No edites web_assets.h manualmente: npm run build vuelve a generarlo desde app/src. Cada cambio de interfaz integrada o de sensor requiere cargar el firmware actualizado en la XIAO. Cambia la contraseña de pruebas antes de utilizar la red fuera del banco de trabajo.
+## Modo web alternativo
 
-Carpetas: app/src (interfaz), app/android y app/ios (proyectos móviles), firmware/MandoESP32 (C++), app/tests y firmware/tests (comprobaciones). VALIDACION.md registra lo que se compiló y verificó realmente; Los registros locales de cargas y diagnósticos USB no se incluyen en este repositorio.
-
-
-Corrección de giro del26Nov: INVERT_LEFT=false e INVERT_RIGHT=false. La inversión se aplica en la ESP32 a todas las órdenes del motor izquierdo, tanto individualmente como junto al derecho. El APK no necesita reinstalarse.
+Compilar con `MOCHILA_USE_WIFI 1` habilita la interfaz web anterior en la red Mando-ESP32, clave de pruebas MotorESP32!, y http://192.168.4.1. Es un modo alternativo al firmware BLE; no funciona simultáneamente. La app nativa 2.1.0 usa BLE y necesita el firmware BLE. BLUETOOTH.md documenta el protocolo y las diferencias.
