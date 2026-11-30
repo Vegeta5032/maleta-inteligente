@@ -1,0 +1,199 @@
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { App } from '@capacitor/app';
+import { MotorController } from './controller.mjs';
+import { WeightMonitor, weightView } from './weight.mjs';
+const $ = id => document.getElementById(id);
+let demo = false, pointer = null, nativeActive = true, currentDirection = 0;
+let sample = null, calibrationBusy = false, calibrationTared = false, expectedTare = null, tareDeadline = 0;
+let demoWeight = 6.40, demoTareRevision = 1, demoTareUntil = 0;
+const embedded = !Capacitor.isNativePlatform() && !['localhost', '127.0.0.1', ''].includes(location.hostname);
+$('address').value = embedded ? location.host : (localStorage.getItem('esp-address') || '192.168.4.1');
+$('address').disabled = embedded;
+function baseURL() {
+  const address = $('address').value.trim(), [ip, port] = address.split(':'), parts = ip.split('.').map(Number);
+  if (!/^\d+\.\d+\.\d+\.\d+(?::\d+)?$/.test(address) || parts.some(n => n < 0 || n > 255) ||
+      !(parts[0] === 10 || (parts[0] === 192 && parts[1] === 168) || (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) || (parts[0] === 127 && parts[3] === 1)) ||
+      (port && (+port < 1 || +port > 65535))) throw Error('Introduce una IP local válida, por ejemplo 192.168.4.1');
+  return 'http://' + address;
+}
+function requestError(json, status) {
+  const error = Error(json?.error || 'La mochila rechazó la solicitud');
+  error.status = status; error.code = json?.code; return error;
+}
+async function request(path, data) {
+  if (demo) {
+    if (path === '/api/status') return {device: 'MandoESP32', protocol: 2, ready: true, motors: 2, pwm: false};
+    if (path === '/api/acquire') return {ticket: 'demo'};
+    if (path === '/api/weight/tare') { demoTareUntil = Date.now() + 600; return {status: 'taring', expectedTareRevision: demoTareRevision + 1}; }
+    if (path === '/api/weight/calibrate') demoWeight = Number(data.massKg);
+    if (path === '/api/weight' || path === '/api/weight/calibrate') {
+      if (demoTareUntil && Date.now() >= demoTareUntil) { demoTareUntil = 0; ++demoTareRevision; demoWeight = 0; }
+      return {status: demoTareUntil ? 'taring' : 'ready', weightKg: demoTareUntil ? null : demoWeight, calibrated: true, tareRevision: demoTareRevision, tareReady: !demoTareUntil};
+    }
+    return {ok: true};
+  }
+  const url = baseURL() + path;
+  const body = data === undefined ? undefined : new URLSearchParams(Object.entries(data).map(([k,v]) => [k, String(v)])).toString();
+  const headers = {'Content-Type':'application/x-www-form-urlencoded'};
+  if (Capacitor.isNativePlatform()) {
+    const response = await CapacitorHttp.request({url, method: body === undefined ? 'GET':'POST', headers, data: body,
+      connectTimeout: 1200, readTimeout: 1200, responseType:'json', disableRedirects: true});
+    const json = typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
+    if (response.status < 200 || response.status >= 300) throw requestError(json, response.status);
+    return json;
+  }
+  const abort = new AbortController(), timeout = setTimeout(() => abort.abort(), 1200);
+  try {
+    const response = await fetch(url, {method: body === undefined ? 'GET':'POST', body, headers, signal: abort.signal, cache:'no-store', redirect:'error'});
+    const json = await response.json();
+    if (!response.ok) throw requestError(json, response.status);
+    return json;
+  } catch (error) {
+    if (error.name === 'AbortError' || error instanceof TypeError) throw Error('No responde. Revisa la red Wi-Fi de la mochila y el permiso de red local.');
+    throw error;
+  } finally { clearTimeout(timeout); }
+}
+function renderWeight() {
+  const view = weightView(sample);
+  $('weight-value').textContent = view.value;
+  $('weight-status').textContent = currentDirection ? 'Detén la mochila para una lectura estable' : demo && view.state === 'ready' ? 'Peso simulado · Demostración' : view.label;
+  document.querySelector('.weight-card').dataset.state = view.state;
+}
+function renderCalibration() {
+  const moving = !!currentDirection;
+  const available = controller.connected && !['disconnected','stale','unsupported'].includes(sample?.status) && !!sample;
+  $('calibrate-open').disabled = !available || moving || calibrationBusy || expectedTare !== null;
+  $('tare').disabled = !available || moving || calibrationBusy || expectedTare !== null;
+  $('calibration-mass').disabled = moving || calibrationBusy || !calibrationTared;
+  $('calibration-save').disabled = !available || moving || calibrationBusy || !calibrationTared || expectedTare !== null;
+  if (moving && $('calibration-dialog').hasAttribute('open')) $('calibration-message').textContent = 'Detén la mochila antes de calibrar.';
+  updateMovementDisabled();
+}
+function updateMovementDisabled() {
+  const locked = $('calibration-dialog').hasAttribute('open') || calibrationBusy || expectedTare !== null;
+  $('forward').disabled = $('reverse').disabled = !controller.connected || locked;
+  for (const button of document.querySelectorAll('[data-target]')) button.disabled = !!currentDirection || locked;
+}
+function closeCalibration() {
+  const dialog = $('calibration-dialog');
+  if (typeof dialog.close === 'function') dialog.close(); else dialog.removeAttribute('open');
+  document.body.classList.remove('dialog-fallback'); updateMovementDisabled();
+}
+function receiveSample(value) {
+  sample = value;
+  if (expectedTare !== null) {
+    if (typeof value.tareRevision === 'number' && value.tareRevision >= expectedTare && value.status !== 'taring') {
+      expectedTare = null; calibrationTared = true;
+      $('calibration-message').textContent = 'Cero ajustado. Añade el peso conocido y guarda la calibración.';
+    } else if (value.lastError === 'tare_timeout' || Date.now() > tareDeadline) {
+      expectedTare = null; calibrationTared = false;
+      $('calibration-message').textContent = 'No se pudo ajustar el cero. Revisa el sensor y vuelve a intentarlo.';
+    }
+  }
+  renderWeight(); renderCalibration();
+}
+const weight = new WeightMonitor(request, receiveSample);
+function syncWeight() {
+  if (controller.connected && !document.hidden && nativeActive) weight.start();
+  else {
+    weight.stop();
+    if (document.hidden || !nativeActive) { sample = {status: 'stale', weightKg: null, calibrated: false}; renderWeight(); renderCalibration(); }
+  }
+}
+const controller = new MotorController(request, state => {
+  currentDirection = state.direction;
+  $('connection-label').textContent = state.connected ? (demo ? 'Demo conectada' : 'Conectada') : 'Sin conexión';
+  $('led').classList.toggle('online', state.connected);
+  updateMovementDisabled();
+  $('address').disabled = embedded || state.connected;
+  $('connect').disabled = state.connected;
+  $('forward').classList.toggle('active', state.direction === 1);
+  $('reverse').classList.toggle('active', state.direction === -1);
+  document.querySelector('.motor-visual').classList.toggle('running', !!state.direction);
+  document.querySelector('.motor-visual').classList.toggle('reversing', state.direction === -1);
+  $('motor-state').textContent = state.direction ? 'EN MOVIMIENTO' : 'DETENIDO';
+  $('motion-label').textContent = state.direction === 1 ? 'AVANCE' : state.direction === -1 ? 'REVERSA' : 'EN ESPERA';
+  for (const button of document.querySelectorAll('[data-target]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.target === state.target));
+  }
+  if (!state.connected) sample = null;
+  if (state.message) $('message').textContent = state.message;
+  renderWeight(); renderCalibration(); syncWeight();
+});
+$('connect').onclick = async () => {
+  $('connect').disabled = true;
+  try { baseURL(); localStorage.setItem('esp-address', $('address').value.trim()); await controller.connect(); }
+  catch (e) { $('message').textContent = e.message; }
+  finally { $('connect').disabled = controller.connected; }
+};
+for (const button of document.querySelectorAll('[data-target]')) button.onclick = () => controller.setTarget(button.dataset.target);
+for (const [id, direction] of [['forward',1], ['reverse',-1]]) {
+  const button = $(id);
+  button.addEventListener('contextmenu', e => e.preventDefault());
+  button.addEventListener('pointerdown', e => {
+    if (pointer !== null || e.button !== 0 || document.hidden || calibrationBusy || expectedTare !== null || $('calibration-dialog').hasAttribute('open')) return;
+    e.preventDefault(); pointer = e.pointerId; button.setPointerCapture(pointer); controller.hold(direction);
+  });
+  const release = e => { if (e.pointerId === pointer) { pointer = null; controller.stop(); } };
+  button.addEventListener('pointerup', release);
+  button.addEventListener('pointercancel', release);
+  button.addEventListener('lostpointercapture', release);
+  button.addEventListener('keydown', e => {
+    if ([' ', 'Enter'].includes(e.key)) { e.preventDefault(); if (!e.repeat && !calibrationBusy && expectedTare === null && !$('calibration-dialog').hasAttribute('open')) controller.hold(direction); }
+  });
+  button.addEventListener('keyup', e => { if ([' ', 'Enter'].includes(e.key)) { e.preventDefault(); controller.stop(); } });
+}
+function releaseAll() { pointer = null; controller.stop(); }
+$('stop').onclick = releaseAll;
+window.addEventListener('blur', releaseAll);
+window.addEventListener('pagehide', () => { weight.stop(); releaseAll(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); syncWeight(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { releaseAll(); if ($('calibration-dialog').hasAttribute('open')) closeCalibration(); } });
+if (Capacitor.isNativePlatform()) App.addListener('appStateChange', state => { nativeActive = state.isActive; if (!state.isActive) releaseAll(); syncWeight(); });
+$('demo').onclick = async () => {
+  if (controller.connected || controller.direction) await controller.stop();
+  weight.stop(); demo = !demo; controller.connected = false; sample = null;
+  expectedTare = null; calibrationTared = false; demoWeight = 6.40; demoTareUntil = 0;
+  $('demo-banner').hidden = !demo;
+  $('demo').textContent = demo ? 'Salir de demo' : 'Explorar demo';
+  $('network-help').textContent = demo ? 'Simulación. No se envían órdenes a la mochila.' : 'Únete a la red Wi-Fi Mando-ESP32.';
+  if (demo) await controller.connect(); else controller.emit('Lista para conectar con tu mochila.');
+};
+$('calibrate-open').onclick = () => {
+  if (!controller.connected || currentDirection) return;
+  calibrationTared = false; $('calibration-mass').value = '';
+  $('calibration-message').textContent = 'Primero ajusta el cero con la mochila vacía.';
+  const dialog = $('calibration-dialog');
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else { dialog.setAttribute('open', ''); document.body.classList.add('dialog-fallback'); }
+  renderCalibration(); updateMovementDisabled();
+};
+$('calibration-close').onclick = closeCalibration;
+$('calibration-dialog').addEventListener('close', () => { document.body.classList.remove('dialog-fallback'); updateMovementDisabled(); });
+$('tare').onclick = async () => {
+  if (!controller.connected || currentDirection || calibrationBusy || expectedTare !== null) return;
+  calibrationBusy = true; calibrationTared = false; renderCalibration();
+  $('calibration-message').textContent = 'Mantén la mochila vacía y quieta…';
+  try {
+    const result = await request('/api/weight/tare', {});
+    if (!Number.isFinite(result.expectedTareRevision)) throw Error('Actualiza el programa de la mochila para ajustar el cero.');
+    expectedTare = result.expectedTareRevision; tareDeadline = Date.now() + 8000;
+    receiveSample({...sample, status: 'taring', weightKg: null});
+    weight.refresh();
+  } catch (error) { $('calibration-message').textContent = error.status === 404 ? 'Actualiza el programa de tu mochila.' : error.message; }
+  finally { calibrationBusy = false; renderCalibration(); }
+};
+$('calibration-form').onsubmit = async e => {
+  e.preventDefault();
+  if (!controller.connected || currentDirection || calibrationBusy || !calibrationTared || expectedTare !== null) return;
+  const massKg = Number($('calibration-mass').value);
+  if (!Number.isFinite(massKg) || massKg <= 0.01 || massKg > 200) { $('calibration-message').textContent = 'Introduce un peso conocido mayor que 0.01 kg y hasta 200 kg.'; return; }
+  calibrationBusy = true; renderCalibration();
+  try {
+    const result = await request('/api/weight/calibrate', {massKg});
+    receiveSample(result);
+    $('calibration-message').textContent = 'Calibración guardada. Ya puedes retirar el peso de referencia.';
+    calibrationTared = false; weight.refresh();
+  } catch (error) { $('calibration-message').textContent = error.status === 404 ? 'Actualiza el programa de tu mochila.' : error.message; }
+  finally { calibrationBusy = false; renderCalibration(); }
+};

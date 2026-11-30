@@ -1,0 +1,10 @@
+MOCHILA — Android, versión de prueba 2.0.0
+
+1. Descarga o copia Mochila-Android.apk (disponible en Releases de GitHub) al teléfono Android y abre el archivo.
+2. Si Android solicita autorización para instalar desde la aplicación que abrió el APK, utiliza su opción de instalación para ese archivo.
+3. En Ajustes > Wi-Fi conecta el teléfono a Mando-ESP32, clave MotorESP32!.
+4. Acepta permanecer en esa red aunque no tenga Internet. Abre Mochila y pulsa Conectar.
+
+La función de peso requiere cargar el firmware nuevo de este proyecto en la XIAO ESP32-C6, conectar cuatro celdas y un HX711, y calibrarlo. Consulta SENSOR_PESO.md. Sin lecturas válidas se muestra una raya, no un cero inventado.
+
+El APK es de prueba, firmado para instalación directa; no está publicado en Play Store. Se comprobó su compilación y firma, y se instaló en un Samsung SM-S928B. El sensor de peso todavía no entrega lecturas válidas y no se calibró. Android mínimo7 con WebView actualizado.

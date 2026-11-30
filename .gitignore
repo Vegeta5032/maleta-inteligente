@@ -1,0 +1,17 @@
+# Dependencias, compilados y configuración local
+node_modules/
+.gradle/
+**/build/
+app/dist/
+.DS_Store
+local.properties
+*.log
+*.jks
+*.keystore
+.env
+.env.*
+!.env.example
+.idea/
+DerivedData/
+xcuserdata/
+*.xcuserstate
