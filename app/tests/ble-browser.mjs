@@ -5,22 +5,24 @@ const browser=await chromium.launch();
 try {
  const context=await browser.newContext({...devices['iPhone 13'],deviceScaleFactor:1});
  await context.addInitScript(()=>{
-  const callbacks=new Map();window.bleCalls=[];window.bleSensorReady=true;
+  const callbacks=new Map();window.bleCalls=[];window.bleSensorReady=true;window.testKg=2.75;
   const hex=v=>Array.from(new Uint8Array(v.buffer)).map(n=>n.toString(16).padStart(2,'0')).join('');
   window.CapacitorCustomPlatform={name:'ios'};
   window.emitNative=(plugin,event,data)=>callbacks.get(plugin+':'+event)?.(data);
   const promiseMethods=['initialize','requestDevice','connect','disconnect','startNotifications','read','write','removeListener'];
   window.Capacitor={
    PluginHeaders:[{name:'BluetoothLe',methods:[...promiseMethods.map(name=>({name,rtype:'promise'})),{name:'addListener',rtype:'callback'}]},
+    {name:'PesoBridge',methods:['saveWeight','authorizeAlerts','notifyDrop'].map(name=>({name,rtype:'promise'}))},
     {name:'App',methods:[{name:'addListener',rtype:'callback'},{name:'removeListener',rtype:'promise'}]}],
    nativeCallback(plugin,method,args,callback){callbacks.set(plugin+':'+args.eventName,callback);return args.eventName;},
    async nativePromise(plugin,method,args){
     window.bleCalls.push({method,args});
+    if(method==='authorizeAlerts')return {allowed:true};
     if(method==='requestDevice')return {deviceId:'mochila-test',name:'Mochila'};
     if(method==='read'){
      const v=new DataView(new ArrayBuffer(20));v.setUint8(0,1);
      if(args.characteristic.startsWith('14d20003'))[0x4d,2,2,1].forEach((n,i)=>v.setUint8(i+1,n));
-     else {v.setUint8(1,window.bleSensorReady?4:0);v.setUint8(2,3);v.setFloat32(8,2.75,true);v.setUint32(4,4,true);}
+     else {v.setUint8(1,window.bleSensorReady?4:0);v.setUint8(2,3);v.setFloat32(8,window.testKg,true);v.setUint32(4,4,true);}
      return {value:hex(v)};
     }
     if(method==='write'){
@@ -38,7 +40,20 @@ try {
  assert.equal(await page.locator('#connection-settings').isVisible(),false);
  await page.locator('#connect').click();await page.waitForFunction(()=>document.querySelector('#connection-label').textContent==='Conectada');
  await page.waitForFunction(()=>document.querySelector('#weight-value').textContent==='2.75');
- await page.screenshot({path:'../Vista-Bluetooth-iPhone-simulada.png',fullPage:true});
+ await page.waitForFunction(()=>bleCalls.some(c=>c.method==='saveWeight' && c.args.kg===2.75));
+ await page.locator('#weight-reference').click();
+ await page.waitForFunction(()=>document.querySelector('#weight-reminder-status').textContent.includes('Referencia: 2.75'));
+ await page.evaluate(()=>{window.testKg=2.72;});
+ await page.waitForFunction(()=>bleCalls.some(c=>c.method==='saveWeight' && Math.abs(c.args.kg - 2.72) < 0.001));
+ assert.equal(await page.evaluate(()=>bleCalls.filter(c=>c.method==='notifyDrop').length),0);
+ await page.evaluate(()=>{window.testKg=2.71;});
+ await page.waitForFunction(()=>bleCalls.some(c=>c.method==='notifyDrop' && c.args.grams===40));
+ await page.waitForFunction(()=>document.querySelector('#weight-reference').textContent.startsWith('Guardar referencia'));
+ assert.equal(await page.evaluate(()=>bleCalls.filter(c=>c.method==='notifyDrop').length),1);
+ assert.match(await page.locator('#weight-drop').innerText(), /40 g menos/);
+ assert.equal(await page.locator('#weight-drop').isVisible(), true);
+ await page.locator('#weight-drop-dismiss').click();
+ assert.equal(await page.locator('#weight-drop').isVisible(), false);
  await page.locator('#forward').scrollIntoViewIfNeeded();
  const box=await page.locator('#forward').boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();
  await page.waitForFunction(()=>document.querySelector('#motor-state').textContent==='EN MOVIMIENTO',null,{timeout:3000}).catch(async error=>{ console.log(await page.evaluate(()=>({message:document.querySelector('#message').textContent,calls:bleCalls.slice(-12)})));throw error;});

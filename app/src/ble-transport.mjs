@@ -8,8 +8,8 @@ const messages = {busy: 'El control está ocupado. Suelta y vuelve a intentar.',
 // One GATT transaction at a time. Stop jumps ahead of reads and invalidates
 // queued motor/acquire operations. There is never an automatic reconnect.
 export class BleTransport {
-  constructor(client, onDisconnect = () => {}, timeout = 1000) {
-    this.client = client; this.onDisconnect = onDisconnect; this.timeout = timeout;
+  constructor(client, onDisconnect = () => {}, timeout = 1000, pickDevice = null) {
+    this.client = client; this.onDisconnect = onDisconnect; this.timeout = timeout; this.pickDevice = pickDevice;
     this.deviceId = null; this.pending = null; this.queue = []; this.running = false;
     this.id = 0; this.generation = 0; this.motionGeneration = 0;
   }
@@ -17,7 +17,9 @@ export class BleTransport {
     if (this.deviceId) return;
     const generation = ++this.generation;
     await this.client.initialize({androidNeverForLocation: true});
-    const device = await this.client.requestDevice({services: [BLE.service], namePrefix: 'Mochila'});
+    const device = this.pickDevice
+      ? await this.pickDevice(this.client, BLE.service)
+      : await this.client.requestDevice({services: [BLE.service]});
     this.deviceId = device.deviceId;
     try {
       await this.client.connect(device.deviceId, () => { if (generation === this.generation) this.lost(device.deviceId); }, {timeout: 10000});

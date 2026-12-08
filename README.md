@@ -38,6 +38,8 @@ La app busca **Mochila** por Bluetooth y se controla manteniendo pulsado un bot�
 
 ## Estado del prototipo
 
-La APK Bluetooth y el firmware se compilan y la interfaz/protocolo tienen pruebas simuladas. Falta cargar este firmware en la XIAO y comprobar Bluetooth con el teléfono real. iPhone está preparado en código, pendiente de compilar y firmar con Xcode. El último diagnóstico físico del HX711 no recibió lecturas válidas; falta resolverlo y calibrar. La última corrección del sentido izquierdo aún requiere confirmar el giro físico. Las capturas identificadas como simuladas no representan medidas reales.
+Bluetooth BLE se comprobó entre la XIAO y un iPhone físico. La placa recibió órdenes para ambas salidas y volvió a detenerlas. El firmware incluye la inversión del motor derecho y un diagnóstico USB de la señal DOUT del HX711.
 
-Para la actividad del repositorio faltan el tercer colaborador y su commit real, según la revisión de GitHub. Cada integrante debe entregar la liga desde su propia cuenta; no se generan contribuciones en nombre de otros.
+La app incluye modo oscuro, vista de dos columnas para iPhone Duo abierto y un aviso local en iPhone si el peso estable baja al menos 40 g respecto a una referencia guardada. El widget muestra la última lectura. Se visualizó en CarPlay con peso simulado. El aviso requiere la app abierta y lecturas del sensor, y se probó con datos simulados. La calibración y el aviso con peso físico quedan pendientes de documentar.
+
+Para la actividad del repositorio, cada integrante debe hacer su propia aportación y entregar la liga desde su cuenta.

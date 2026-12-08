@@ -25,7 +25,7 @@ constexpr int PIN_HX711_DT = D4; // GPIO22, HX711 DOUT, 3.3 V logic
 constexpr int PIN_HX711_SCK = D5; // GPIO23, HX711 PD_SCK
 // Change only after a physical test if a motor's forward direction is reversed.
 constexpr bool INVERT_LEFT = false;
-constexpr bool INVERT_RIGHT = false;
+constexpr bool INVERT_RIGHT = true;
 #if MOCHILA_USE_WIFI
 constexpr char WIFI_SSID[] = "Mando-ESP32";
 constexpr char WIFI_PASSWORD[] = "MotorESP32!"; // Change before using outside a bench.
@@ -274,6 +274,17 @@ void loop() {
 #endif
     Serial.printf(" protocol=2 ready=%d left=%d right=%d pwm=0 invertLeft=%d invertRight=%d\n", outputsReady, leftDirection, rightDirection, INVERT_LEFT, INVERT_RIGHT);
     Serial.print("HX711 "); Serial.println(weightJson());
+    if (digitalRead(PIN_HX711_DT) == HIGH && digitalRead(PIN_HX711_SCK) == LOW) {
+      // A weak pull-down distinguishes an undriven data line from a strong HIGH.
+      // Leave the clock untouched and restore normal input bias before polling.
+      pinMode(PIN_HX711_DT, INPUT_PULLDOWN);
+      delayMicroseconds(200);
+      const int withPullDown = digitalRead(PIN_HX711_DT);
+      pinMode(PIN_HX711_DT, INPUT_PULLUP);
+      delayMicroseconds(200);
+      const int withPullUp = digitalRead(PIN_HX711_DT);
+      Serial.printf("HX711 DT bias check: pullDown=%d pullUp=%d\n", withPullDown, withPullUp);
+    }
     Serial.printf("HX711 pins DT=D4/GPIO22 level=%d SCK=D5/GPIO23 level=%d\n", digitalRead(PIN_HX711_DT), digitalRead(PIN_HX711_SCK));
   }
   delay(2);

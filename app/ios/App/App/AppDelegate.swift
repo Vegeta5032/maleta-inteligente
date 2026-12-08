@@ -1,14 +1,30 @@
 import UIKit
+import UserNotifications
 import Capacitor
+import WidgetKit
 
 @UIApplicationMain
-class AppDelegate: UIResponder, UIApplicationDelegate {
+class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
 
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        UNUserNotificationCenter.current().delegate = self
+        PesoBridge.registerNotificationCategory()
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--preview-carplay-weight") {
+            let store = UserDefaults(suiteName: "group.com.mandoesp32.control")
+            store?.set(Date.now.addingTimeInterval(900), forKey: "pesoPreviewExpires")
+            WidgetCenter.shared.reloadTimelines(ofKind: "PesoMochila")
+        }
+        #endif
         return true
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound, .list])
     }
 
     func applicationWillResignActive(_ application: UIApplication) {

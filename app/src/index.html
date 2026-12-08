@@ -1,22 +1,40 @@
 <!doctype html>
 <html lang="es"><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f5f5f7"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0b0e" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>Mochila</title><link rel="stylesheet" href="style.css">
 </head><body>
 <main class="remote">
   <header><div class="brand"><span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7V5a4 4 0 0 1 8 0v2M7 6h10a3 3 0 0 1 3 3v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a3 3 0 0 1 3-3Z"/><path d="M8 14h8v5H8zM8 10h8"/></svg></span><span>Mochila</span></div><span class="connection-state"><i id="led"></i><span id="connection-label">Sin conexión</span></span></header>
   <section class="intro"><p>Tu día, más ligero.</p><h1>Todo bajo<br>control.</h1></section>
-  <section class="weight-card" aria-label="Peso de la mochila"><div class="card-top"><span class="section-label">Peso de tu mochila</span><svg class="weight-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7a4 4 0 1 1 8 0M6 7h12l3 14H3L6 7Z"/><path d="M12 3v3"/></svg></div><div class="weight-number"><output id="weight-value" aria-label="Peso">—</output><span>kg</span></div><div class="weight-bottom"><p id="weight-status" role="status" aria-live="polite">Conecta tu mochila para ver el peso</p><button id="calibrate-open" class="text-button" disabled>Calibrar <span>↗</span></button></div></section>
+  <section class="weight-card" aria-label="Peso de la mochila"><div class="card-top"><span class="section-label">Peso de tu mochila</span><svg class="weight-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7a4 4 0 1 1 8 0M6 7h12l3 14H3L6 7Z"/><path d="M12 3v3"/></svg></div><div class="weight-number"><output id="weight-value" aria-label="Peso">—</output><span>kg</span></div><div class="weight-bottom"><p id="weight-status" role="status" aria-live="polite">Conecta tu mochila para ver el peso</p><button id="calibrate-open" class="text-button" disabled>Calibrar <span>↗</span></button></div>
+    <div id="weight-reminder" class="weight-reminder" hidden>
+      <button id="weight-reference" class="text-button" type="button" disabled>Guardar referencia y activar aviso</button>
+      <p id="weight-reminder-status" role="status">Avisa al detectar una bajada de peso estable.</p>
+    </div>
+  </section>
   <section class="connection" aria-label="Conectar mochila"><div class="connection-title"><div><h2>Tu mochila, conectada.</h2><p id="network-help">Únete a la red Wi-Fi <b>Mando-ESP32</b>.</p></div><button id="connect">Conectar <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></button></div><details id="connection-settings"><summary>Dirección de conexión</summary><label class="sr-only" for="address">Dirección IP de la mochila</label><input id="address" value="192.168.4.1" inputmode="decimal" autocomplete="off" spellcheck="false"></details></section>
   <section class="control-panel" aria-label="Control de movimiento"><div class="card-top"><h2>Movimiento</h2><span id="motion-label">EN ESPERA</span></div>
     <div class="target-controls" aria-label="Seleccionar motores"><button data-target="both" aria-pressed="true">Ambos</button><button data-target="left" aria-pressed="false">Izquierdo</button><button data-target="right" aria-pressed="false">Derecho</button></div>
     <div class="direction-controls"><button id="forward" class="direction" disabled aria-label="Mantener para avanzar"><span class="arrow">↑</span><strong>Avanzar</strong><small>Mantener</small></button><div class="motor-visual"><svg viewBox="0 0 72 88" role="img" aria-label="Mochila"><path class="handle" d="M25 19v-6a11 11 0 0 1 22 0v6"/><rect class="bag" x="10" y="17" width="52" height="61" rx="16"/><path class="seam" d="M22 37h28M22 51h28v16H22z"/><path class="wheels" d="M21 79v5M51 79v5"/></svg><span id="motor-state">DETENIDO</span></div><button id="reverse" class="direction" disabled aria-label="Mantener para retroceder"><span class="arrow">↓</span><strong>Reversa</strong><small>Mantener</small></button></div>
     <button id="stop" class="stop"><span class="stop-icon">■</span><span>Detener</span><span class="stop-shortcut">Ambos motores</span></button><p class="control-hint">Mantén pulsado para mover. Suelta para detener.</p>
   </section>
+  <aside id="weight-drop" class="weight-drop" hidden>
+    <div role="alert"><strong>¿Olvidaste algo?</strong><p id="weight-drop-detail"></p></div>
+    <button id="weight-drop-dismiss" type="button" class="text-button">Entendido</button>
+  </aside>
   <p id="message" class="notice" role="status" aria-live="polite">Lista para conectar con tu mochila.</p>
   <footer><span>Conexión local · Sin internet</span><button id="demo">Explorar demo</button></footer>
   <aside class="demo-banner" id="demo-banner" hidden>Demostración · Peso simulado · No mueve motores</aside>
 </main>
+<dialog id="ble-dialog" aria-labelledby="ble-title">
+  <div class="dialog-top"><span class="dialog-icon">BLE</span><button id="ble-close" type="button" aria-label="Cerrar búsqueda">×</button></div>
+  <h2 id="ble-title">Conectar mochila</h2>
+  <p id="ble-scan-status" class="dialog-intro ble-scan-status"><span class="ble-pulse" aria-hidden="true"></span><span>Buscando tu mochila cercana…</span></p>
+  <div id="ble-devices" class="ble-devices" role="list"></div>
+  <button id="ble-cancel" type="button" class="secondary-button ble-cancel">Cancelar</button>
+</dialog>
 <dialog id="calibration-dialog" aria-labelledby="calibration-title"><form id="calibration-form"><div class="dialog-top"><span class="dialog-icon">kg</span><button id="calibration-close" type="button" aria-label="Cerrar calibración">×</button></div><h2 id="calibration-title">Calibrar la báscula</h2><p class="dialog-intro">Hazlo con la mochila quieta sobre una superficie estable.</p><ol class="calibration-steps"><li><span class="step-number">1</span><div><strong>Ajusta el cero</strong><p>Vacía la mochila y pulsa el botón.</p><button type="button" id="tare" class="secondary-button">Poner en cero</button></div></li><li><span class="step-number">2</span><div><strong>Añade un peso conocido</strong><p>Colócalo sobre la plataforma de carga.</p><label for="calibration-mass">Peso de referencia, en kg</label><input id="calibration-mass" type="number" min="0.01" max="200" step="any" inputmode="decimal" placeholder="Ej. 1.000" required><button id="calibration-save" class="primary-button" type="submit" disabled>Guardar calibración</button></div></li></ol><p id="calibration-message" role="status" aria-live="polite">Primero ajusta el cero con la mochila vacía.</p><p class="calibration-note">Se conserva en la mochila al desconectarla. No se calibra automáticamente al encender.</p></form></dialog>
 <script src="app.js"></script></body></html>

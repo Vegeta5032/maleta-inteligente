@@ -1,4 +1,4 @@
-import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { MotorController } from './controller.mjs';
 import { WeightMonitor, weightView } from './weight.mjs';
@@ -10,10 +10,175 @@ let sample = null, calibrationBusy = false, calibrationTared = false, expectedTa
 let demoWeight = 6.40, demoTareRevision = 1, demoTareUntil = 0;
 const embedded = !Capacitor.isNativePlatform() && !['localhost', '127.0.0.1', ''].includes(location.hostname);
 const useBluetooth = Capacitor.isNativePlatform();
+const hasWeightWidget = Capacitor.getPlatform() === 'ios' && Capacitor.isPluginAvailable('PesoBridge');
+const pesoBridge = registerPlugin('PesoBridge');
+const referenceKey = 'mochila.weightReference';
+const alertDropGrams = 40;
+const maxStableSpreadGrams = 20;
+const grams = kg => Math.round(kg * 1000);
+let reference = Number.parseFloat(localStorage.getItem(referenceKey));
+let recentWeights = [];
+let sendingAlert = false;
+let referenceVersion = 0;
+$('weight-reminder').hidden = !hasWeightWidget;
+
+function updateReferenceUI(message) {
+  if (!hasWeightWidget) return;
+  const armed = Number.isFinite(reference);
+  $('weight-reference').textContent = armed ? 'Desactivar aviso' : 'Guardar referencia y activar aviso';
+  $('weight-reference').disabled = demo || sendingAlert || (!armed && !stableWeightAvailable());
+  $('weight-reminder-status').textContent = demo ? 'Disponible con una lectura real.' :
+    message || (armed ? 'Referencia: ' + reference.toFixed(2) + ' kg · Umbral: ' + alertDropGrams + ' g' :
+      'Avisa si el peso baja al menos ' + alertDropGrams + ' g.');
+}
+updateReferenceUI();
+
+function stableWeightAvailable() {
+  return recentWeights.length === 3 && grams(Math.max(...recentWeights) - Math.min(...recentWeights)) <= maxStableSpreadGrams;
+}
+function clearReference() {
+  reference = NaN;
+  referenceVersion++;
+  localStorage.removeItem(referenceKey);
+  if (hasWeightWidget) void pesoBridge.saveReference({kg: null}).catch(() => {});
+}
+$('weight-reference').onclick = async () => {
+  if (demo || sendingAlert) return;
+  if (Number.isFinite(reference)) {
+    clearReference();
+    updateReferenceUI();
+    return;
+  }
+  const version = referenceVersion;
+  try {
+    if (!(await pesoBridge.authorizeAlerts()).allowed) {
+      updateReferenceUI('Activa las notificaciones de Mochila en Ajustes.');
+      return;
+    }
+    if (version !== referenceVersion || demo || currentDirection || !stableWeightAvailable()) return;
+    reference = recentWeights.reduce((sum, kg) => sum + kg, 0) / recentWeights.length;
+    localStorage.setItem(referenceKey, String(reference));
+    if (hasWeightWidget) void pesoBridge.saveReference({kg: reference}).catch(() => {});
+    updateReferenceUI();
+  } catch {
+    updateReferenceUI('No se pudo activar el aviso.');
+  }
+};
+
+$('weight-drop-dismiss').onclick = () => { $('weight-drop').hidden = true; };
+
+function formatDrop(dropGrams) {
+  return dropGrams >= 1000 ? (dropGrams / 1000).toFixed(2) + ' kg' : dropGrams + ' g';
+}
+
+function showWeightDrop(dropGrams) {
+  $('weight-drop').hidden = false;
+  $('weight-drop-detail').textContent = 'La mochila pesa ' + formatDrop(dropGrams) + ' menos que tu referencia.';
+}
+
+function handleWidgetSample(value) {
+  if (!hasWeightWidget) return;
+  const kg = value.weightKg;
+  if (demo || !controller.connected || document.hidden || !nativeActive || currentDirection ||
+      calibrationBusy || expectedTare !== null || $('calibration-dialog').hasAttribute('open') ||
+      value.status !== 'ready' || value.calibrated !== true || !Number.isFinite(kg) || kg < 0 || kg > 200) {
+    recentWeights = [];
+    updateReferenceUI();
+    return;
+  }
+  recentWeights = [...recentWeights.slice(-2), kg];
+  updateReferenceUI();
+  if (!stableWeightAvailable()) return;
+  const stableKg = recentWeights.reduce((sum, reading) => sum + reading, 0) / recentWeights.length;
+  void pesoBridge.saveWeight({kg: stableKg, referenceKg: Number.isFinite(reference) ? reference : null}).catch(() => {});
+  if (sendingAlert || !Number.isFinite(reference) || grams(reference - Math.max(...recentWeights)) < alertDropGrams) return;
+
+  sendingAlert = true;
+  const version = referenceVersion;
+  const dropGrams = grams(reference - stableKg);
+  showWeightDrop(dropGrams);
+  void pesoBridge.notifyDrop({grams: dropGrams}).then(() => {
+    if (version === referenceVersion) clearReference();
+  }).catch(() => {
+    $('message').textContent = 'No se pudo enviar la notificación. Revisa los permisos en Ajustes.';
+  }).finally(() => {
+    sendingAlert = false;
+    updateReferenceUI();
+  });
+}
+function canCustomBleScan() {
+  const header = Capacitor.PluginHeaders?.find(plugin => plugin.name === 'BluetoothLe');
+  if (header) return header.methods?.some(method => method.name === 'requestLEScan');
+  return typeof BleClient.requestLEScan === 'function' && typeof BleClient.stopLEScan === 'function';
+}
+
+function setBleStatus(text, spinning = true) {
+  const status = $('ble-scan-status');
+  status.querySelector('span:last-child').textContent = text;
+  status.querySelector('.ble-pulse').hidden = !spinning;
+}
+
+function pickBleDevice(client, serviceUuid) {
+  if (!canCustomBleScan()) return client.requestDevice({services: [serviceUuid]});
+  const dialog = $('ble-dialog'), list = $('ble-devices');
+  list.innerHTML = '<div class="ble-empty">Enciende tu mochila y acércala al teléfono.</div>';
+  setBleStatus('Buscando tu mochila cercana…', true);
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else { dialog.setAttribute('open', ''); document.body.classList.add('dialog-fallback'); }
+
+  return new Promise((resolve, reject) => {
+    const found = new Map();
+    let settled = false, timer = null;
+    const closeDialog = () => {
+      if (typeof dialog.close === 'function') { if (dialog.open) dialog.close(); }
+      else dialog.removeAttribute('open');
+      document.body.classList.remove('dialog-fallback');
+    };
+    const cleanup = async () => {
+      clearTimeout(timer);
+      $('ble-close').onclick = $('ble-cancel').onclick = null;
+      dialog.oncancel = null;
+      try { await client.stopLEScan(); } catch { /* ignore */ }
+      closeDialog();
+    };
+    const finish = async (fn, value) => {
+      if (settled) return;
+      settled = true;
+      await cleanup();
+      fn(value);
+    };
+    $('ble-close').onclick = $('ble-cancel').onclick = () => void finish(reject, Error('Búsqueda cancelada.'));
+    dialog.oncancel = e => { e.preventDefault(); void finish(reject, Error('Búsqueda cancelada.')); };
+    timer = setTimeout(() => {
+      if (!settled) setBleStatus(found.size ? 'Elige tu mochila para conectar.' : 'No se encontró ninguna mochila cercana.', false);
+    }, 12000);
+
+    void client.requestLEScan({services: [serviceUuid]}, result => {
+      if (settled || !result?.device?.deviceId) return;
+      const id = result.device.deviceId;
+      if (found.has(id)) return;
+      if (!found.size) list.innerHTML = '';
+      found.set(id, result.device);
+      setBleStatus('Mochila encontrada. Toca para conectar:', false);
+
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'ble-device';
+      item.setAttribute('role', 'listitem');
+      const rssi = Number.isFinite(result.rssi) ? `Señal ${result.rssi > -70 ? 'excelente' : result.rssi > -85 ? 'buena' : 'débil'}` : 'Bluetooth LE';
+      item.innerHTML = `<span class="ble-device-info"><span class="ble-device-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7V5a4 4 0 0 1 8 0v2M7 6h10a3 3 0 0 1 3 3v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a3 3 0 0 1 3-3Z"/></svg></span><span><span class="ble-device-name"></span><span class="ble-device-sub"></span></span></span><span class="ble-device-action">Conectar →</span>`;
+      item.querySelector('.ble-device-name').textContent = result.device.name || result.localName || 'Mochila';
+      item.querySelector('.ble-device-sub').textContent = rssi;
+      item.onclick = () => void finish(resolve, result.device);
+      list.appendChild(item);
+    }).catch(error => void finish(reject, error));
+  });
+}
+
 const ble = new BleTransport(BleClient, () => {
   pointer = null; controller.connected = false;
   controller.stop('Bluetooth desconectado. Vuelve a pulsar Conectar.');
-});
+}, 1000, pickBleDevice);
 $('connection-settings').hidden = useBluetooth;
 function networkHelp() { return useBluetooth ? 'Activa Bluetooth y elige Mochila al conectar.' : 'Únete a la red Wi-Fi Mando-ESP32 (firmware Wi-Fi).'; }
 $('network-help').textContent = networkHelp();
@@ -93,7 +258,10 @@ function closeCalibration() {
 function receiveSample(value) {
   sample = value;
   if (expectedTare !== null) {
-    if (typeof value.tareRevision === 'number' && value.tareRevision >= expectedTare && value.status !== 'taring') {
+    if (value.lastError === 'storage_error') {
+      expectedTare = null; calibrationTared = false;
+      $('calibration-message').textContent = 'No se pudo guardar el cero en la memoria de la mochila.';
+    } else if (typeof value.tareRevision === 'number' && value.tareRevision >= expectedTare && value.status !== 'taring') {
       expectedTare = null; calibrationTared = true;
       $('calibration-message').textContent = 'Cero ajustado. Añade el peso conocido y guarda la calibración.';
     } else if (value.lastError === 'tare_timeout' || Date.now() > tareDeadline) {
@@ -101,18 +269,19 @@ function receiveSample(value) {
       $('calibration-message').textContent = 'No se pudo ajustar el cero. Revisa el sensor y vuelve a intentarlo.';
     }
   }
-  renderWeight(); renderCalibration();
+  renderWeight(); renderCalibration(); handleWidgetSample(value);
 }
 const weight = new WeightMonitor(request, receiveSample);
 function syncWeight() {
   if (controller.connected && !document.hidden && nativeActive) weight.start();
   else {
     weight.stop();
-    if (document.hidden || !nativeActive) { sample = {status: 'stale', weightKg: null, calibrated: false}; renderWeight(); renderCalibration(); }
+    if (document.hidden || !nativeActive) { recentWeights = []; updateReferenceUI(); sample = {status: 'stale', weightKg: null, calibrated: false}; renderWeight(); renderCalibration(); }
   }
 }
 const controller = new MotorController(request, state => {
   currentDirection = state.direction;
+  if (!state.connected || currentDirection) { recentWeights = []; updateReferenceUI(); }
   $('connection-label').textContent = state.connected ? (demo ? 'Demo conectada' : 'Conectada') : 'Sin conexión';
   $('led').classList.toggle('online', state.connected);
   updateMovementDisabled();
@@ -175,12 +344,14 @@ $('demo').onclick = async () => {
   $('demo-banner').hidden = !demo;
   $('demo').textContent = demo ? 'Salir de demo' : 'Explorar demo';
   $('network-help').textContent = demo ? 'Simulación. No se envían órdenes a la mochila.' : networkHelp();
+  recentWeights = []; updateReferenceUI();
   if (demo) await controller.connect(); else controller.emit('Lista para conectar con tu mochila.');
 };
 $('calibrate-open').onclick = () => {
   if (!controller.connected || currentDirection) return;
   calibrationTared = false; $('calibration-mass').value = '';
   $('calibration-message').textContent = 'Primero ajusta el cero con la mochila vacía.';
+  recentWeights = []; updateReferenceUI();
   const dialog = $('calibration-dialog');
   if (typeof dialog.showModal === 'function') dialog.showModal();
   else { dialog.setAttribute('open', ''); document.body.classList.add('dialog-fallback'); }
@@ -195,6 +366,7 @@ $('tare').onclick = async () => {
   try {
     const result = await request('/api/weight/tare', {});
     if (!Number.isFinite(result.expectedTareRevision)) throw Error('Actualiza el programa de la mochila para ajustar el cero.');
+    if (!demo) clearReference();
     expectedTare = result.expectedTareRevision; tareDeadline = Date.now() + 8000;
     receiveSample({...sample, status: 'taring', weightKg: null});
     weight.refresh();
